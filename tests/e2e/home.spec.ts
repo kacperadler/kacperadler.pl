@@ -990,6 +990,10 @@ test.describe("home page", () => {
     test(`at ${viewport.width}px the process plays in order on screen: each mark, then its drawing piece by piece, then the rail to the next mark`, async ({
       browser,
     }) => {
+      // The whole process scrolled through and sampled step by step: about
+      // ten seconds alone, past the 30s default when the machine runs many
+      // workers (KA0133).
+      test.setTimeout(90_000);
       const context = await browser.newContext({
         reducedMotion: "no-preference",
         viewport,

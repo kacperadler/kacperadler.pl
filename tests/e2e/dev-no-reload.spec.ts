@@ -1,6 +1,7 @@
 import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { stripVTControlCharacters } from "node:util";
 import {
+  type ConsoleMessage,
   expect,
   type Frame,
   type Page,
@@ -21,13 +22,16 @@ const DEV_LOG = process.env.E2E_DEV_LOG ?? "";
 // reload of the page, as the module accepts no hot update.
 const PROBE_MODULE = `.astro/dev-reload-probe-${process.pid}.js`;
 
-// Vite's HMR socket (ws://localhost:<port>/?token=...) and the reload the dev
-// server sends on it at startup.
+// Vite's HMR socket (ws://localhost:<port>/?token=...), the reload the dev
+// server sends on it at startup, and the line Vite's client in the page logs
+// once the socket has connected.
 const HMR_SOCKET = /\/\?token=/;
 const STARTUP_RELOAD = '{"type":"full-reload","path":"*"}';
+const HMR_CONNECTED = "[vite] connected.";
 
-// How long a page must stand without navigating to count as settled, and how
-// many times it is opened before the spec gives up.
+// How long a page must stand without navigating, once its HMR socket has
+// connected, to count as settled, and how many times it is opened before the
+// spec gives up.
 const SETTLE_MS = 2000;
 const OPENS = 3;
 
@@ -48,7 +52,8 @@ const devLogSince = (from: number) =>
     })
     .join("\n");
 
-// Opens the page and returns once it has stood SETTLE_MS without navigating.
+// Opens the page and returns once it has stood SETTLE_MS without navigating
+// after its HMR socket connected.
 // A dev server that writes its content store at startup (on a fresh .astro/,
 // and in some e2e runs after the builds before it) gets from Astro a full
 // reload while no page is open yet; Vite keeps it and sends it to the first
@@ -80,12 +85,25 @@ const openSettled = async (
         }
       });
     };
+    // The dev server sends a kept reload only once the page's HMR socket
+    // connects, which on a machine busy with other workers comes seconds
+    // after the load (KA0133): the page settles from there, not from its
+    // load. Vite's client in the page logs the connection.
+    const { promise: connected, resolve: connect } =
+      Promise.withResolvers<void>();
+    const logged = (message: ConsoleMessage) => {
+      if (message.text() === HMR_CONNECTED) {
+        connect();
+      }
+    };
     page.on("framenavigated", count);
     page.on("websocket", listen);
+    page.on("console", logged);
     let failure: unknown;
     try {
       // biome-ignore lint/performance/noAwaitInLoops: one open at a time
       await open();
+      await connected;
       await page.waitForTimeout(SETTLE_MS);
     } catch (error) {
       // A reload during the load interrupts the navigation of open().
@@ -93,6 +111,7 @@ const openSettled = async (
     } finally {
       page.off("framenavigated", count);
       page.off("websocket", listen);
+      page.off("console", logged);
     }
     // open() navigates the main frame once; any more is a navigation away.
     if (failure === undefined && navigations === 1) {
@@ -152,37 +171,47 @@ const expectPageStays = async (page: Page) => {
   await expect(html).toHaveAttribute("data-dev-reload-probe", "");
 };
 
-test("a page of the dev server that reloads right after its first load is opened again before the spec works on it", async ({
-  page,
-}) => {
-  // The HMR socket of the page passes through, and its first connection gets
-  // the message the dev server's startup reload is; Vite's client in the page
-  // reloads on it. The route hands it to the page itself, so it is not a frame
-  // the dev server sent and the log has no reload message for it.
-  let reloadSent = false;
-  await page.routeWebSocket(HMR_SOCKET, (socket) => {
-    const server = socket.connectToServer();
-    server.onMessage((message) => {
-      socket.send(message);
-      if (!reloadSent && String(message).includes('"connected"')) {
+// The second row is the machine busy with other workers (KA0133): the page's
+// HMR socket connects only after the page has stood SETTLE_MS since its load,
+// and the reload comes then.
+for (const connectAfter of [0, SETTLE_MS + 1000]) {
+  test(`a page of the dev server that reloads right after its first load is opened again before the spec works on it, its HMR socket connecting ${connectAfter} ms late`, async ({
+    page,
+  }) => {
+    // The HMR socket of the page passes through, and its first connection
+    // gets the message the dev server's startup reload is; Vite's client in
+    // the page reloads on it. The route hands it to the page itself, so it is
+    // not a frame the dev server sent and the log has no reload message for
+    // it.
+    let reloadSent = false;
+    await page.routeWebSocket(HMR_SOCKET, (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((message) => {
+        if (reloadSent || !String(message).includes('"connected"')) {
+          socket.send(message);
+          return;
+        }
         reloadSent = true;
-        socket.send(STARTUP_RELOAD);
-      }
+        setTimeout(() => {
+          socket.send(message);
+          socket.send(STARTUP_RELOAD);
+        }, connectAfter);
+      });
+      socket.onMessage((message) => server.send(message));
     });
-    socket.onMessage((message) => server.send(message));
+    let opens = 0;
+    const reasons = await openSettled(page, async () => {
+      opens += 1;
+      await page.goto(`${DEV_URL}/ui`);
+    });
+    expect(opens).toBe(2);
+    // The navigation away is logged with what the dev server wrote
+    // meanwhile: here the request of the first open.
+    expect(reasons).toHaveLength(1);
+    expect(reasons[0]).toContain("[200] /ui");
+    await expectPageStays(page);
   });
-  let opens = 0;
-  const reasons = await openSettled(page, async () => {
-    opens += 1;
-    await page.goto(`${DEV_URL}/ui`);
-  });
-  expect(opens).toBe(2);
-  // The navigation away is logged with what the dev server wrote meanwhile:
-  // here the request of the first open.
-  expect(reasons).toHaveLength(1);
-  expect(reasons[0]).toContain("[200] /ui");
-  await expectPageStays(page);
-});
+}
 
 test("a page of the dev server whose first load is interrupted is opened again before the spec works on it", async ({
   page,

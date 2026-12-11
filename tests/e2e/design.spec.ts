@@ -373,6 +373,9 @@ test.describe("fluid sizes", () => {
   test("the section rhythm and the headlines grow with the width without a step, held at a phone and the container", async ({
     page,
   }) => {
+    // About forty widths laid out in one test: a few seconds alone, past the
+    // 30s default when the machine runs many workers (KA0133).
+    test.setTimeout(90_000);
     await page.goto("/");
     const phone = { block: 32, hero: 40, section: 88, title: 40 };
     const desk = { block: 48, hero: 64, section: 120, title: 88 };
@@ -435,6 +438,10 @@ test.describe("fluid sizes", () => {
   test("with a large default font on a narrow screen no page scrolls sideways", async ({
     page,
   }) => {
+    // Every page at three fonts and six widths in one test: a few seconds
+    // alone, past the 30s default when the machine runs many workers
+    // (KA0133).
+    test.setTimeout(90_000);
     await page.goto("/realizacje/");
     const cases = await page
       .locator("#top a[href^='/realizacje/']")

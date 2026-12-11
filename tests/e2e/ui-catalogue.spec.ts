@@ -344,6 +344,9 @@ test.describe("component catalogue (astro dev)", () => {
     test(`has no detectable WCAG 2.1 AA violations at ${viewport.width}px`, async ({
       page,
     }) => {
+      // One scan of the whole catalogue: a few seconds alone, past the 30s
+      // default when the machine runs many workers (KA0133).
+      test.setTimeout(90_000);
       await page.setViewportSize(viewport);
       const results = await new AxeBuilder({ page })
         .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -871,6 +874,9 @@ test.describe("component catalogue (astro dev)", () => {
 test.describe("pagination jump without JavaScript (astro dev)", () => {
   test.use({ baseURL: DEV_URL, javaScriptEnabled: false });
 
+  // The page field submits a GET the dev server renders on request; under
+  // load that takes longer than an assertion's 5s, so the spec waits for the
+  // new page to load (KA0133).
   test("the page field sends a GET for that page, and refuses one out of range", async ({
     page,
   }) => {
@@ -887,7 +893,7 @@ test.describe("pagination jump without JavaScript (astro dev)", () => {
 
     await sampleNav().getByRole("spinbutton", { name: "Strona" }).fill("7");
     await sampleNav().getByRole("button", { name: "Idź" }).click();
-    await expect(page).toHaveURL(UI_PAGE_7);
+    await page.waitForURL(UI_PAGE_7);
     await expect(sampleNav().locator("[aria-current='page']")).toHaveText("7");
   });
 });
@@ -1141,6 +1147,12 @@ test.describe("button layer and loading (astro dev)", () => {
       }
 
       const button = buttonIn(page, variant, "idle");
+      // Transitions play at a tenth of their speed, so the 0.12s lift and
+      // press span several frames even on a machine busy with other workers,
+      // where a frame can take longer than the whole transition (KA0133).
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Animation.enable");
+      await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
       // Mid-viewport, clear of the sticky header, so the pointer reaches it.
       await button.evaluate((el) =>
         el.scrollIntoView({ behavior: "instant", block: "center" })
@@ -1151,7 +1163,7 @@ test.describe("button layer and loading (astro dev)", () => {
       }
 
       // Records the layer's and the face's boxes on every frame from now
-      // until `collect` reads them, so a transition is caught as it runs.
+      // until the next `record`, so a transition is caught as it runs.
       const record = () =>
         button.evaluate((el) => {
           const box = (selector: string): Box => {
@@ -1161,8 +1173,12 @@ test.describe("button layer and loading (astro dev)", () => {
             return { height, width, x, y };
           };
           const frames: BoxFrame[] = [];
-          (el as unknown as { frames: BoxFrame[] }).frames = frames;
+          const recorder = el as unknown as { frames: BoxFrame[] };
+          recorder.frames = frames;
           const tick = () => {
+            if (recorder.frames !== frames) {
+              return;
+            }
             frames.push({
               face: box(".mb-btn-face"),
               layer: box(".mb-btn-layer"),
@@ -1170,14 +1186,29 @@ test.describe("button layer and loading (astro dev)", () => {
                 getComputedStyle(el.querySelector(".mb-btn-layer") as Element)
                   .visibility === "visible",
             });
-            if (frames.length < 40) {
-              requestAnimationFrame(tick);
-            }
+            requestAnimationFrame(tick);
           };
           tick();
         });
-      const collect = async () => {
-        await page.waitForTimeout(800);
+      // The frames recorded so far, once the last one has the face at `end`
+      // with nothing on it still running: however slow the machine, the
+      // whole transition is in them.
+      const collect = async (end: { x: number; y: number }) => {
+        await expect
+          .poll(
+            () =>
+              button.evaluate((el, at) => {
+                const face = (
+                  el as unknown as { frames: BoxFrame[] }
+                ).frames.at(-1)?.face;
+                const running = (
+                  el.querySelector(".mb-btn-face") as Element
+                ).getAnimations().length;
+                return running === 0 && face?.x === at.x && face?.y === at.y;
+              }, end),
+            { timeout: 15_000 }
+          )
+          .toBe(true);
         return button.evaluate(
           (el) => (el as unknown as { frames: BoxFrame[] }).frames
         );
@@ -1198,7 +1229,7 @@ test.describe("button layer and loading (astro dev)", () => {
       // At rest: the layer is the resting box moved 2px down and right,
       // under the face.
       await record();
-      const resting = await collect();
+      const resting = await collect(rest);
       const layer = resting[0]?.layer;
       expect(layer).toEqual({
         height: rest.height,
@@ -1213,7 +1244,7 @@ test.describe("button layer and loading (astro dev)", () => {
       // flickering, and the layer box stays the same on every frame.
       await record();
       await page.mouse.move(rest.x + rest.width - 1, rest.y + rest.height - 1);
-      const lifting = await collect();
+      const lifting = await collect({ x: rest.x - 1, y: rest.y - 1 });
       const lifted = lifting.filter(
         (f) => f.face.x < rest.x && f.face.x > rest.x - 1
       );
@@ -1233,7 +1264,7 @@ test.describe("button layer and loading (astro dev)", () => {
       // still the button's.
       await record();
       await page.mouse.down();
-      const pressing = await collect();
+      const pressing = await collect({ x: rest.x + 2, y: rest.y + 2 });
       const sinking = pressing.filter(
         (f) => f.face.x > rest.x - 1 && f.face.x < rest.x + 2
       );
