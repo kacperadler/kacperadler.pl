@@ -29,6 +29,9 @@ test.describe("axe-core a11y", () => {
     test(`home, legal, case study pages and 404 have no WCAG 2.1 AA violations at ${viewport.width}px`, async ({
       page,
     }) => {
+      // Every page scanned in one test: a few seconds alone, past the 30s
+      // default when the machine runs many workers (KA0133).
+      test.setTimeout(90_000);
       await page.setViewportSize(viewport);
       const cases = await caseStudyPaths(page);
       expect(cases.length).toBeGreaterThan(0);
