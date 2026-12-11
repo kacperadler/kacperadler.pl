@@ -2,6 +2,12 @@
 
 Generated from the merged tickets of `spec/build.json` by `arthur changelog`; a hand edit is overwritten at the next merge.
 
+## 2026-12-11
+
+### Other
+
+- KA0133 Above the default worker count, more specs time out (3f9f9f7)
+
 ## 2026-11-23
 
 ### Added

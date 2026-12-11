@@ -1095,9 +1095,9 @@
   {
     "id": "KA0133",
     "title": "Above the default worker count, more specs time out",
-    "status": "planned",
+    "status": "merged",
     "path": "spec/features/KA0133-above-the-default-worker-count-more-specs-time-out/ticket.md",
-    "updated": "2026-10-29T07:14:52.043Z",
+    "updated": "2026-12-11T19:57:04.226Z",
     "after": [
       "KA0134"
     ]
@@ -1382,5 +1382,12 @@
     "status": "merged",
     "path": "spec/features/KA0171-ci-e2e-fails-at-install-system-deps-for-cached-browsers-the-runner-cannot/ticket.md",
     "updated": "2026-11-11T20:07:30.980Z"
+  },
+  {
+    "id": "KA0172",
+    "title": "`await connected` has no time limit of its own",
+    "status": "planning",
+    "path": "spec/features/KA0172-await-connected-has-no-time-limit-of-its-own/ticket.md",
+    "updated": "2026-12-11T19:57:04.216Z"
   }
 ]
